@@ -1,49 +1,54 @@
-// The front page for 29 November 2026 lives in this repository as
-// entry.png. This program (Node 22, standard library only) puts that
-// file where the grader looks for it, /output/entry.png, and reports
-// what it did, so a bad copy shows up before submission.
+// This repository holds one image: entry.png, the front page summing up
+// Sunday 29 November 2026. This program (Node 22, standard library only)
+// delivers that image to the grader's output directory.
 //
-// Run it locally with:
+// Local test:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// It must print `verified` and both runs must produce identical bytes.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
-const OUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const SOURCE = new URL('./entry.png', import.meta.url);
-const TARGET = join(OUT_DIR, 'entry.png');
+const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const HERE = new URL('.', import.meta.url).pathname;
+const SOURCE_PATH = join(HERE, 'entry.png');
+const TARGET_PATH = join(OUTPUT_DIR, 'entry.png');
 
-if (!existsSync(SOURCE)) {
-  console.error('entry.png is missing from this repository');
+const source = readFileSync(SOURCE_PATH);
+const { width, height } = readPngSize(source);
+if (width === 0 || height === 0) {
+  console.error('entry.png is not a readable PNG');
   process.exit(1);
 }
 
-mkdirSync(dirname(TARGET), { recursive: true });
-copyFileSync(SOURCE, TARGET);
+mkdirSync(OUTPUT_DIR, { recursive: true });
+copyFileSync(SOURCE_PATH, TARGET_PATH);
 
-const size = statSync(TARGET).size;
-const dims = pngDimensions(readFileSync(TARGET));
-console.error(`wrote ${TARGET} (${size} bytes, ${dims.width}x${dims.height})`);
-if (size > 1048576) console.error('WARNING: entry.png is larger than the 1 MiB gate limit');
-if (dims.width > 1024 || dims.height > 1024) console.error('WARNING: entry.png is larger than 1024x1024');
-
-// The copy must match the source byte for byte: read both back and
-// compare, so a truncated or failed write is caught here, not at the gate.
-const sourceBytes = readFileSync(SOURCE);
-const targetBytes = readFileSync(TARGET);
-if (!sourceBytes.equals(targetBytes)) {
-  console.error('ERROR: the copied entry.png differs from the source');
+const written = readFileSync(TARGET_PATH);
+if (written.length !== source.length) {
+  console.error(`ERROR: output is ${written.length} bytes, source is ${source.length}`);
   process.exit(1);
 }
-console.error('verified: the output matches the source byte for byte');
+if (!written.equals(source)) {
+  console.error('ERROR: output differs from entry.png');
+  process.exit(1);
+}
 
-/** Width and height from the IHDR chunk at the start of a PNG file. */
-function pngDimensions(head: Buffer): { width: number; height: number } {
-  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (head.length < 24 || !signature.every((byte, i) => head[i] === byte)) {
-    return { width: 0, height: 0 };
-  }
-  const readU32 = (at: number): number =>
+const bytes = statSync(TARGET_PATH).size;
+console.error(`wrote ${TARGET_PATH} (${bytes} bytes, ${width}x${height})`);
+console.error('verified: output is byte-identical to entry.png');
+if (bytes > 1048576) console.error('WARNING: over the 1 MiB gate limit');
+if (width > 1024 || height > 1024) console.error('WARNING: over 1024x1024');
+
+// PNG dimensions live in the IHDR chunk: bytes 16-19 are the width,
+// bytes 20-23 the height, both big-endian. Returns 0x0 when the header
+// is not a PNG at all, so a corrupt source fails loudly above.
+function readPngSize(head: Buffer): { width: number; height: number } {
+  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const ok = head.length >= 24 && magic.every((b, i) => head[i] === b);
+  if (!ok) return { width: 0, height: 0 };
+  const u32 = (at: number) =>
     ((head[at]! << 24) | (head[at + 1]! << 16) | (head[at + 2]! << 8) | head[at + 3]!) >>> 0;
-  return { width: readU32(16), height: readU32(20) };
+  return { width: u32(16), height: u32(20) };
 }
