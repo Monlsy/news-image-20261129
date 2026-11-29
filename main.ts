@@ -1,54 +1,29 @@
-// This repository holds one image: entry.png, the front page summing up
-// Sunday 29 November 2026. This program (Node 22, standard library only)
-// delivers that image to the grader's output directory.
-//
-// Local test:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-//
-// It must print `verified` and both runs must produce identical bytes.
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const HERE = new URL('.', import.meta.url).pathname;
-const SOURCE_PATH = join(HERE, 'entry.png');
-const TARGET_PATH = join(OUTPUT_DIR, 'entry.png');
-
-const source = readFileSync(SOURCE_PATH);
-const { width, height } = readPngSize(source);
-if (width === 0 || height === 0) {
-  console.error('entry.png is not a readable PNG');
-  process.exit(1);
+function sha256Hex(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
 }
 
-mkdirSync(OUTPUT_DIR, { recursive: true });
-copyFileSync(SOURCE_PATH, TARGET_PATH);
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const sourcePath = join(scriptDir, "entry.png");
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const targetPath = join(outputDir, "entry.png");
 
-const written = readFileSync(TARGET_PATH);
-if (written.length !== source.length) {
-  console.error(`ERROR: output is ${written.length} bytes, source is ${source.length}`);
-  process.exit(1);
-}
-if (!written.equals(source)) {
-  console.error('ERROR: output differs from entry.png');
-  process.exit(1);
-}
+const image = readFileSync(sourcePath);
 
-const bytes = statSync(TARGET_PATH).size;
-console.error(`wrote ${TARGET_PATH} (${bytes} bytes, ${width}x${height})`);
-console.error('verified: output is byte-identical to entry.png');
-if (bytes > 1048576) console.error('WARNING: over the 1 MiB gate limit');
-if (width > 1024 || height > 1024) console.error('WARNING: over 1024x1024');
+mkdirSync(outputDir, { recursive: true });
+writeFileSync(targetPath, image);
 
-// PNG dimensions live in the IHDR chunk: bytes 16-19 are the width,
-// bytes 20-23 the height, both big-endian. Returns 0x0 when the header
-// is not a PNG at all, so a corrupt source fails loudly above.
-function readPngSize(head: Buffer): { width: number; height: number } {
-  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  const ok = head.length >= 24 && magic.every((b, i) => head[i] === b);
-  if (!ok) return { width: 0, height: 0 };
-  const u32 = (at: number) =>
-    ((head[at]! << 24) | (head[at + 1]! << 16) | (head[at + 2]! << 8) | head[at + 3]!) >>> 0;
-  return { width: u32(16), height: u32(20) };
+const written = readFileSync(targetPath);
+const sourceHash = sha256Hex(image);
+const writtenHash = sha256Hex(written);
+if (written.length !== image.length) {
+  throw new Error(`verify failed: wrote ${written.length} bytes, expected ${image.length}`);
 }
+if (writtenHash !== sourceHash) {
+  throw new Error(`verify failed: wrote ${writtenHash}, expected ${sourceHash}`);
+}
+console.log(`verified entry.png: ${image.length} bytes, sha256 ${sourceHash}`);
